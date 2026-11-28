@@ -1,9 +1,15 @@
 # Paymos Rust SDK
 
+**English** | [简体中文](README.zh-CN.md) | [Русский](README.ru.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [Türkçe](README.tr.md)
+
 Official async Rust client for the [Paymos Merchant API](https://paymos.io/docs).
 It provides typed invoices, withdrawals, refunds, balances, static per-customer wallets and
 their confirmed-deposit feed, cursor pagination, structured errors, automatic request signing,
 safe retries, and raw-body webhook verification.
+
+[![Watch: Paymos API Quickstart in 10 Minutes — Sandbox to Signed Webhooks](https://i.ytimg.com/vi/aHQfHszuRBo/maxresdefault.jpg)](https://www.youtube.com/watch?v=aHQfHszuRBo)
+
+> **Video walkthrough (1:22, subtitles in 6 languages):** [Watch on YouTube](https://www.youtube.com/watch?v=aHQfHszuRBo)
 
 ## Requirements
 

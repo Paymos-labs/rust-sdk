@@ -285,6 +285,17 @@ impl Invoices<'_> {
                 "customer_fee_percent must be between 0 and 100".to_owned(),
             ));
         }
+        // The server reads quantity as a positive int32; u32 alone admits 0 and 2^31 and above.
+        if request
+            .products
+            .iter()
+            .flatten()
+            .any(|product| product.quantity == 0 || i32::try_from(product.quantity).is_err())
+        {
+            return Err(Error::InvalidArgument(
+                "products[].quantity must be between 1 and 2147483647".to_owned(),
+            ));
+        }
         self.client
             .request_json(Method::POST, "/v1/invoices", "", request)
             .await

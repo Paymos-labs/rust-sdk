@@ -4,6 +4,14 @@ All notable changes to the official Paymos Rust SDK are documented here.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-11-28
+
+- fix(rust-sdk): reject products[].quantity outside 1..i32::MAX
+- docs(plugins): add 6-language READMEs (EN/zh-CN/ru/es/de/tr) and YouTube walkthrough previews across all 25 Paymos-labs repos
+
+### Fixed
+- `invoices().create()` refuses `products[].quantity` of 0 or above 2147483647 with `Error::InvalidArgument` before the request, instead of sending a quantity the server rejects with 400. `InvoiceProduct.quantity` stays `u32`.
+
 ## [2.0.0] - 2026-11-20
 
 - feat(sdk)!: release Rust SDK 2.0.0 with invoice products support
