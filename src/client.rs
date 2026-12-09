@@ -249,6 +249,7 @@ impl ClientBuilder {
         let base_url = validate_base_url(&self.base_url)?;
         let http = reqwest::Client::builder()
             .timeout(self.timeout)
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent(format!("paymos-rust/{SDK_VERSION}"))
             .build()
             .map_err(Error::Transport)?;

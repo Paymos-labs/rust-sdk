@@ -4,6 +4,11 @@ All notable changes to the official Paymos Rust SDK are documented here.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-09
+
+- fix(publicweb,backup,plugins): fix /compare client server_only_import, bump local backup restore tmpfs, rustfmt rust-sdk, and fix mcp npm audit
+- fix(wave4b1): connect poll recovery, SDK redirect/HTTPS/cursor-cycle guards, release provenance & ops docs (BUG-1180, BUG-1215, BUG-1216, BUG-1226)
+
 ## [2.0.1] - 2026-11-28
 
 - fix(rust-sdk): reject products[].quantity outside 1..i32::MAX

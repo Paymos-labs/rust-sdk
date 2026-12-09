@@ -1046,6 +1046,49 @@ async fn invoice_products_legacy_and_null_responses_decode_cleanly() {
     assert!(!sent_legacy.as_object().unwrap().contains_key("products"));
 }
 
+#[tokio::test]
+async fn post_does_not_follow_307_or_308_redirects() {
+    for status in [307_u16, 308_u16] {
+        let server = TestServer::start(vec![Response {
+            status,
+            headers: vec![("Location", "http://127.0.0.1:9/v1/invoices")],
+            body: Cow::Borrowed(r#"{"title":"Redirect","status":307,"detail":"do not follow"}"#),
+        }])
+        .await;
+        let client = PaymosClient::builder("pk_test_key", "sk_test_secret")
+            .base_url(&server.base_url)
+            .max_retries(0)
+            .build()
+            .unwrap();
+
+        let err = client
+            .invoices()
+            .create(&CreateInvoiceRequest {
+                project_id: "prj_1".to_owned(),
+                amount: "10".to_owned(),
+                currency: "USD".to_owned(),
+                external_order_id: format!("order_redirect_{status}"),
+                network: None,
+                customer_fee_percent: None,
+                client_id: None,
+                products: None,
+            })
+            .await
+            .expect_err("307/308 redirect must return an error instead of replaying POST");
+
+        assert!(
+            matches!(err, Error::Api(ref api) if api.status == status),
+            "expected Api error with status {status}, got {err:?}"
+        );
+        let requests = server.raw_requests().await;
+        assert_eq!(
+            requests.len(),
+            1,
+            "client must not follow {status} redirect"
+        );
+    }
+}
+
 async fn read_request(socket: &mut tokio::net::TcpStream) -> String {
     let mut bytes = Vec::new();
     let mut buffer = [0_u8; 4096];
