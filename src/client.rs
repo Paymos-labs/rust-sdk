@@ -10,11 +10,12 @@ use zeroize::Zeroizing;
 
 use crate::error::{ApiError, ApiErrorKind, ProblemDetails};
 use crate::models::{
-    Balance, CreateInvoiceRequest, CreatePaymentChannelRequest, CreateWithdrawalRequest,
-    CursorPage, Invoice, InvoiceListItem, InvoiceListParams, InvoiceSimulationStage,
-    PaymentChannel, PaymentChannelDeposit, PaymentChannelDepositFeedPage,
-    PaymentChannelDepositFeedParams, PaymentChannelListParams, Refund, RefundListParams,
-    RefundMode, ServerTime, SimulateDepositRequest, Withdrawal, WithdrawalListParams,
+    Balance, Catalog, CreateInvoiceRequest, CreatePaymentChannelRequest, CreateWithdrawalRequest,
+    CursorPage, EstimateWithdrawalRequest, Invoice, InvoiceListItem, InvoiceListParams,
+    InvoiceSimulationStage, PaymentChannel, PaymentChannelDeposit, PaymentChannelDepositFeedPage,
+    PaymentChannelDepositFeedParams, PaymentChannelListParams, ProjectPaymentMethods, Rates,
+    RatesParams, Refund, RefundListParams, RefundMode, ServerTime, SimulateDepositRequest,
+    Withdrawal, WithdrawalEstimate, WithdrawalListParams, WithdrawalOptions,
 };
 use crate::signing::{authorization_header, build_query, encode_component};
 use crate::{Error, SDK_VERSION};
@@ -73,6 +74,24 @@ impl PaymosClient {
         }
     }
 
+    /// Accesses public catalog operations.
+    #[must_use]
+    pub const fn catalog(&self) -> CatalogResource<'_> {
+        CatalogResource { client: self }
+    }
+
+    /// Accesses exchange rate operations.
+    #[must_use]
+    pub const fn rates(&self) -> RatesResource<'_> {
+        RatesResource { client: self }
+    }
+
+    /// Accesses project discovery operations.
+    #[must_use]
+    pub const fn projects(&self) -> Projects<'_> {
+        Projects { client: self }
+    }
+
     /// Accesses invoice operations.
     #[must_use]
     pub const fn invoices(&self) -> Invoices<'_> {
@@ -121,7 +140,16 @@ impl PaymosClient {
         path: &str,
         query: &str,
     ) -> Result<T, Error> {
-        self.request(method, path, query, &[]).await
+        self.request(method, path, query, &[], true).await
+    }
+
+    async fn request_anonymous_empty<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        query: &str,
+    ) -> Result<T, Error> {
+        self.request(method, path, query, &[], false).await
     }
 
     async fn request_json<T: DeserializeOwned, B: Serialize + ?Sized>(
@@ -132,7 +160,7 @@ impl PaymosClient {
         payload: &B,
     ) -> Result<T, Error> {
         let body = serde_json::to_vec(payload).map_err(Error::Serialization)?;
-        self.request(method, path, query, &body).await
+        self.request(method, path, query, &body, true).await
     }
 
     async fn request<T: DeserializeOwned>(
@@ -141,27 +169,31 @@ impl PaymosClient {
         path: &str,
         query: &str,
         body: &[u8],
+        authenticated: bool,
     ) -> Result<T, Error> {
         let url = format!("{}{path}{query}", self.inner.base_url);
         let mut attempt = 0;
         loop {
-            let timestamp = unix_now()?;
-            let authorization = authorization_header(
-                &self.inner.api_key,
-                self.inner.api_secret.as_bytes(),
-                timestamp,
-                method.as_str(),
-                path,
-                query,
-                body,
-            );
             let mut request = self
                 .inner
                 .http
                 .request(method.clone(), &url)
-                .header(AUTHORIZATION, header_value(&authorization)?)
-                .header("X-Request-Timestamp", timestamp.to_string())
                 .header(ACCEPT, "application/json");
+            if authenticated {
+                let timestamp = unix_now()?;
+                let authorization = authorization_header(
+                    &self.inner.api_key,
+                    self.inner.api_secret.as_bytes(),
+                    timestamp,
+                    method.as_str(),
+                    path,
+                    query,
+                    body,
+                );
+                request = request
+                    .header(AUTHORIZATION, header_value(&authorization)?)
+                    .header("X-Request-Timestamp", timestamp.to_string());
+            }
             if !body.is_empty() {
                 request = request
                     .header(CONTENT_TYPE, "application/json")
@@ -404,6 +436,54 @@ pub struct Withdrawals<'a> {
 }
 
 impl Withdrawals<'_> {
+    /// Gets effective withdrawal options and account limits. Requires a Payout key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] when the API call or response decoding fails.
+    pub async fn options(&self) -> Result<WithdrawalOptions, Error> {
+        self.client
+            .request_empty(Method::GET, "/v1/withdrawals/options", "")
+            .await
+    }
+
+    /// Statelessly estimates fees, debit, and blockers for a withdrawal. Requires a Payout key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] when request fields are invalid or the API call fails.
+    pub async fn estimate(
+        &self,
+        request: &EstimateWithdrawalRequest,
+    ) -> Result<WithdrawalEstimate, Error> {
+        if request.currency.trim().is_empty() || request.network.trim().is_empty() {
+            return Err(Error::InvalidArgument(
+                "currency and network must be non-empty".to_owned(),
+            ));
+        }
+        if request
+            .destination_address
+            .as_deref()
+            .is_some_and(|value| value.trim().is_empty())
+        {
+            return Err(Error::InvalidArgument(
+                "destination_address must be non-empty when provided".to_owned(),
+            ));
+        }
+        if request
+            .amount
+            .as_deref()
+            .is_some_and(|value| value.trim().is_empty())
+        {
+            return Err(Error::InvalidArgument(
+                "amount must be non-empty when provided".to_owned(),
+            ));
+        }
+        self.client
+            .request_json(Method::POST, "/v1/withdrawals/estimate", "", request)
+            .await
+    }
+
     /// Creates a withdrawal.
     ///
     /// # Errors
@@ -732,6 +812,60 @@ impl PaymentChannelDeposits<'_> {
     }
 }
 
+/// Public catalog operations.
+pub struct CatalogResource<'a> {
+    client: &'a PaymosClient,
+}
+
+impl CatalogResource<'_> {
+    /// Gets the public asset and network catalog without HMAC authentication headers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] when the transport, API, or response decoding fails.
+    pub async fn get(&self) -> Result<Catalog, Error> {
+        self.client
+            .request_anonymous_empty(Method::GET, "/v1/catalog", "")
+            .await
+    }
+}
+
+/// Exchange rate operations.
+pub struct RatesResource<'a> {
+    client: &'a PaymosClient,
+}
+
+impl RatesResource<'_> {
+    /// Gets current crypto-to-fiat exchange rates with optional repeatable filters.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] when filters are invalid or the API call fails.
+    pub async fn get(&self, params: &RatesParams) -> Result<Rates, Error> {
+        let query = build_query(params.query_pairs()?)?;
+        self.client
+            .request_empty(Method::GET, "/v1/rates", &query)
+            .await
+    }
+}
+
+/// Project discovery operations.
+pub struct Projects<'a> {
+    client: &'a PaymosClient,
+}
+
+impl Projects<'_> {
+    /// Gets configured payment methods and checkout settings for a project. Requires a Payment key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error`] when `project_id` is empty or the API call fails.
+    pub async fn payment_methods(&self, project_id: &str) -> Result<ProjectPaymentMethods, Error> {
+        let path = format!("/v1/projects/{}/payment-methods", required_id(project_id)?);
+        self.client.request_empty(Method::GET, &path, "").await
+    }
+}
+
 /// Balance operations.
 pub struct Balances<'a> {
     client: &'a PaymosClient,
@@ -996,33 +1130,48 @@ struct SimulationRequest {
 
 impl ApiError {
     fn from_response(status: StatusCode, headers: &HeaderMap, body: &[u8]) -> Self {
-        let problem = serde_json::from_slice::<ProblemDetails>(body)
+        let retry_after = parse_retry_after(headers.get(RETRY_AFTER));
+        let raw_body = String::from_utf8_lossy(body).into_owned();
+        let status_code = status.as_u16();
+        let kind = ApiErrorKind::from_status(status_code);
+        if let Some(problem) = serde_json::from_slice::<ProblemDetails>(body)
             .ok()
-            .filter(|problem| problem.status == status.as_u16());
-        let (problem_type, title, detail, code, field, errors, trace_id) = match problem {
-            Some(problem) => (
-                Some(problem.problem_type),
-                Some(problem.title),
-                Some(problem.detail),
-                Some(problem.code),
-                problem.field,
-                problem.errors,
-                problem.trace_id,
-            ),
-            None => (None, None, None, None, None, Vec::new(), None),
-        };
+            .filter(|problem| problem.status == status_code)
+        {
+            return Self {
+                status: status_code,
+                kind,
+                problem_type: Some(problem.problem_type),
+                title: Some(problem.title),
+                detail: Some(problem.detail),
+                code: Some(problem.code),
+                field: problem.field,
+                errors: problem.errors,
+                retry_after,
+                trace_id: problem.trace_id,
+                actual_fee: problem.actual_fee,
+                max_fee: problem.max_fee,
+                existing_withdrawal_id: problem.existing_withdrawal_id,
+                conflicting_fields: problem.conflicting_fields,
+                raw_body,
+            };
+        }
         Self {
-            status: status.as_u16(),
-            kind: ApiErrorKind::from_status(status.as_u16()),
-            problem_type,
-            title,
-            detail,
-            code,
-            field,
-            errors,
-            retry_after: parse_retry_after(headers.get(RETRY_AFTER)),
-            trace_id,
-            raw_body: String::from_utf8_lossy(body).into_owned(),
+            status: status_code,
+            kind,
+            problem_type: None,
+            title: None,
+            detail: None,
+            code: None,
+            field: None,
+            errors: Vec::new(),
+            retry_after,
+            trace_id: None,
+            actual_fee: None,
+            max_fee: None,
+            existing_withdrawal_id: None,
+            conflicting_fields: None,
+            raw_body,
         }
     }
 }

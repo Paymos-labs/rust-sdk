@@ -85,6 +85,14 @@ pub struct ApiError {
     pub retry_after: Option<Duration>,
     /// Trace identifier, when supplied.
     pub trace_id: Option<String>,
+    /// Actual withdrawal fee reported by `withdrawal_fee_exceeded`, when supplied.
+    pub actual_fee: Option<String>,
+    /// Caller's `max_fee` reported by `withdrawal_fee_exceeded`, when supplied.
+    pub max_fee: Option<String>,
+    /// Existing withdrawal identifier reported by `withdrawal_idempotency_conflict`, when supplied.
+    pub existing_withdrawal_id: Option<String>,
+    /// Conflicting request fields reported by `withdrawal_idempotency_conflict`, when supplied.
+    pub conflicting_fields: Option<Vec<String>>,
     /// Raw response body retained for diagnostics.
     pub raw_body: String,
 }
@@ -122,6 +130,14 @@ pub(crate) struct ProblemDetails {
     #[serde(default)]
     pub errors: Vec<ProblemError>,
     pub trace_id: Option<String>,
+    #[serde(default)]
+    pub actual_fee: Option<String>,
+    #[serde(default)]
+    pub max_fee: Option<String>,
+    #[serde(default)]
+    pub existing_withdrawal_id: Option<String>,
+    #[serde(default)]
+    pub conflicting_fields: Option<Vec<String>>,
 }
 
 /// Errors produced by the Paymos client.

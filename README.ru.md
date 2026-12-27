@@ -152,6 +152,94 @@ while let Some(invoice) = pager.next().await? {
 
 Пейджер останавливается на заданном лимите страниц и отклоняет любой курсор, который вернулся повторно.
 
+## Каталог, курсы и методы оплаты
+
+```rust,no_run
+# use paymos::{PaymosClient, RatesParams};
+# async fn example(paymos: PaymosClient) -> Result<(), paymos::Error> {
+// Публичный каталог активов и сетей — GET /v1/catalog (без API-ключа и HMAC-заголовков)
+let catalog = paymos.catalog().get().await?;
+
+// Актуальные курсы — GET /v1/rates (ключ pk_ или rk_)
+let rates = paymos
+    .rates()
+    .get(&RatesParams {
+        currency: Some(vec!["USDT".to_owned(), "USDC".to_owned()]),
+        fiat: Some(vec!["USD".to_owned(), "EUR".to_owned()]),
+    })
+    .await?;
+
+// Методы оплаты проекта и payment_window_seconds — GET /v1/projects/{project_id}/payment-methods (ключ pk_)
+let methods = paymos.projects().payment_methods("prj_xxxxxxxxxxxx").await?;
+println!("{}s, {} methods", methods.payment_window_seconds, methods.items.len());
+# let _ = (catalog, rates);
+# Ok(())
+# }
+```
+
+## Выводы, оценка комиссии и идемпотентность
+
+С ключом выплат (`rk_test_...` или `rk_live_...`) проверьте доступные сети, минимумы, комиссии и оценку адреса (`warm`/`cold`) до создания вывода:
+
+```rust,no_run
+# use paymos::{
+#     CreateWithdrawalRequest, Error, EstimateWithdrawalRequest, PaymosClient,
+#     WithdrawalListParams, WithdrawalStatus,
+# };
+# async fn example(paymos: PaymosClient) -> Result<(), paymos::Error> {
+let options = paymos.withdrawals().options().await?;
+let estimate = paymos
+    .withdrawals()
+    .estimate(&EstimateWithdrawalRequest {
+        currency: "USDT".to_owned(),
+        network: "TRC20".to_owned(),
+        destination_address: Some("TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7".to_owned()),
+        amount: Some("50.00".to_owned()),
+    })
+    .await?;
+println!("{} ({}) blockers={:?}", estimate.fee, estimate.destination_state, estimate.blockers);
+
+match paymos
+    .withdrawals()
+    .create(&CreateWithdrawalRequest {
+        destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7".to_owned(),
+        network: "TRC20".to_owned(),
+        currency: "USDT".to_owned(),
+        amount: "50.00".to_owned(),
+        external_order_id: "payout_2026_05_01_001".to_owned(),
+        max_fee: Some("2.00".to_owned()), // необязательный потолок комиссии
+    })
+    .await
+{
+    Ok(withdrawal) => println!("{}", withdrawal.withdrawal_id),
+    Err(Error::Api(err)) if err.code.as_deref() == Some("withdrawal_fee_exceeded") => {
+        eprintln!("{:?} > {:?}", err.actual_fee, err.max_fee);
+    }
+    Err(Error::Api(err)) if err.code.as_deref() == Some("withdrawal_idempotency_conflict") => {
+        eprintln!("{:?}: {:?}", err.existing_withdrawal_id, err.conflicting_fields);
+    }
+    Err(err) => return Err(err),
+}
+
+// После отправки транзакции элементы списка содержат tx_hash и explorer_url
+let page = paymos
+    .withdrawals()
+    .list(&WithdrawalListParams {
+        status: Some(vec![WithdrawalStatus::Completed]),
+        limit: Some(20),
+        ..WithdrawalListParams::default()
+    })
+    .await?;
+for item in &page.items {
+    println!("{} {:?} {:?}", item.withdrawal_id, item.tx_hash, item.explorer_url);
+}
+# let _ = options;
+# Ok(())
+# }
+```
+
+Поле `max_fee` отклонит вывод с кодом `409 withdrawal_fee_exceeded` (`err.actual_fee`, `err.max_fee`), если текущая комиссия сети превысит заданный предел. В `withdrawals().create()` при повторе действует строгая проверка параметров: тот же `external_order_id` с прежними параметрами вернёт HTTP `200` и заголовок `Idempotent-Replayed: true`, а изменённые параметры вернут `Error::Api` (`409 withdrawal_idempotency_conflict`) с `err.existing_withdrawal_id` и `err.conflicting_fields`.
+
 ## Возвраты по счетам
 
 ```rust,no_run

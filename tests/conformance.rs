@@ -318,6 +318,7 @@ async fn complete_resource_matrix_uses_the_frozen_routes() {
             currency: "USDT".to_owned(),
             amount: "10".to_owned(),
             external_order_id: "order_1".to_owned(),
+            max_fee: None,
         })
         .await
         .unwrap();

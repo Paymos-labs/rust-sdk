@@ -4,6 +4,12 @@ All notable changes to the official Paymos Rust SDK are documented here.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-27
+
+- fix(rust-sdk): add backticks around ProblemDetails in test doc comment for clippy::doc_markdown
+- fix(merchant-api,sdks): close estimate platform-address oracle, add 429 no-store, fix SDK release gates and stale MCP counts
+- feat(merchant-api): add discovery, rates, payout estimate/controls, project payment window, SDK/MCP/docs/Elsa parity
+
 ## [2.0.2] - 2026-12-09
 
 - fix(publicweb,backup,plugins): fix /compare client server_only_import, bump local backup restore tmpfs, rustfmt rust-sdk, and fix mcp npm audit

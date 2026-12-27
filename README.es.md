@@ -152,6 +152,94 @@ while let Some(invoice) = pager.next().await? {
 
 El paginador se detiene al alcanzar el límite de páginas configurado y rechaza cualquier cursor devuelto más de una vez.
 
+## Catálogo, tipos de cambio y métodos de pago
+
+```rust,no_run
+# use paymos::{PaymosClient, RatesParams};
+# async fn example(paymos: PaymosClient) -> Result<(), paymos::Error> {
+// Catálogo público de activos y redes — GET /v1/catalog (sin clave API ni cabeceras HMAC)
+let catalog = paymos.catalog().get().await?;
+
+// Tipos de cambio — GET /v1/rates (clave Payment pk_ o Payout rk_)
+let rates = paymos
+    .rates()
+    .get(&RatesParams {
+        currency: Some(vec!["USDT".to_owned(), "USDC".to_owned()]),
+        fiat: Some(vec!["USD".to_owned(), "EUR".to_owned()]),
+    })
+    .await?;
+
+// Métodos de pago del proyecto y payment_window_seconds — GET /v1/projects/{project_id}/payment-methods (clave pk_)
+let methods = paymos.projects().payment_methods("prj_xxxxxxxxxxxx").await?;
+println!("{}s, {} methods", methods.payment_window_seconds, methods.items.len());
+# let _ = (catalog, rates);
+# Ok(())
+# }
+```
+
+## Retiros, estimación de comisión e idempotencia
+
+Usa una clave Payout (`rk_test_...` o `rk_live_...`) para consultar redes disponibles, mínimos, comisiones y la estimación `warm`/`cold` antes de crear un retiro:
+
+```rust,no_run
+# use paymos::{
+#     CreateWithdrawalRequest, Error, EstimateWithdrawalRequest, PaymosClient,
+#     WithdrawalListParams, WithdrawalStatus,
+# };
+# async fn example(paymos: PaymosClient) -> Result<(), paymos::Error> {
+let options = paymos.withdrawals().options().await?;
+let estimate = paymos
+    .withdrawals()
+    .estimate(&EstimateWithdrawalRequest {
+        currency: "USDT".to_owned(),
+        network: "TRC20".to_owned(),
+        destination_address: Some("TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7".to_owned()),
+        amount: Some("50.00".to_owned()),
+    })
+    .await?;
+println!("{} ({}) blockers={:?}", estimate.fee, estimate.destination_state, estimate.blockers);
+
+match paymos
+    .withdrawals()
+    .create(&CreateWithdrawalRequest {
+        destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7".to_owned(),
+        network: "TRC20".to_owned(),
+        currency: "USDT".to_owned(),
+        amount: "50.00".to_owned(),
+        external_order_id: "payout_2026_05_01_001".to_owned(),
+        max_fee: Some("2.00".to_owned()), // límite máximo de comisión opcional
+    })
+    .await
+{
+    Ok(withdrawal) => println!("{}", withdrawal.withdrawal_id),
+    Err(Error::Api(err)) if err.code.as_deref() == Some("withdrawal_fee_exceeded") => {
+        eprintln!("{:?} > {:?}", err.actual_fee, err.max_fee);
+    }
+    Err(Error::Api(err)) if err.code.as_deref() == Some("withdrawal_idempotency_conflict") => {
+        eprintln!("{:?}: {:?}", err.existing_withdrawal_id, err.conflicting_fields);
+    }
+    Err(err) => return Err(err),
+}
+
+// Los elementos de withdrawals().list() incluyen tx_hash y explorer_url opcionales al difundirse
+let page = paymos
+    .withdrawals()
+    .list(&WithdrawalListParams {
+        status: Some(vec![WithdrawalStatus::Completed]),
+        limit: Some(20),
+        ..WithdrawalListParams::default()
+    })
+    .await?;
+for item in &page.items {
+    println!("{} {:?} {:?}", item.withdrawal_id, item.tx_hash, item.explorer_url);
+}
+# let _ = options;
+# Ok(())
+# }
+```
+
+Pasar `max_fee` rechaza el retiro con `409 withdrawal_fee_exceeded` (`err.actual_fee`, `err.max_fee`) si la comisión real supera ese tope. `withdrawals().create()` valida estrictamente los parámetros al reintentar: repetir el mismo `external_order_id` con parámetros idénticos devuelve HTTP `200` con `Idempotent-Replayed: true`, mientras que cambiar parámetros devuelve `Error::Api` (`409 withdrawal_idempotency_conflict`) con `err.existing_withdrawal_id` y `err.conflicting_fields`.
+
 ## Reembolsos de facturas
 
 ```rust,no_run

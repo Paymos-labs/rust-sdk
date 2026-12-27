@@ -152,6 +152,94 @@ while let Some(invoice) = pager.next().await? {
 
 Sayfalayıcı yapılandırılan sayfa sınırında durur ve birden fazla kez dönen herhangi bir imleci reddeder.
 
+## Katalog, kurlar ve ödeme yöntemleri
+
+```rust,no_run
+# use paymos::{PaymosClient, RatesParams};
+# async fn example(paymos: PaymosClient) -> Result<(), paymos::Error> {
+// Herkese açık varlık ve ağ kataloğu — GET /v1/catalog (API anahtarı veya HMAC başlığı olmadan)
+let catalog = paymos.catalog().get().await?;
+
+// Güncel kurlar — GET /v1/rates (Payment pk_ veya Payout rk_ anahtarı)
+let rates = paymos
+    .rates()
+    .get(&RatesParams {
+        currency: Some(vec!["USDT".to_owned(), "USDC".to_owned()]),
+        fiat: Some(vec!["USD".to_owned(), "EUR".to_owned()]),
+    })
+    .await?;
+
+// Proje ödeme yöntemleri ve payment_window_seconds — GET /v1/projects/{project_id}/payment-methods (pk_ anahtarı)
+let methods = paymos.projects().payment_methods("prj_xxxxxxxxxxxx").await?;
+println!("{}s, {} methods", methods.payment_window_seconds, methods.items.len());
+# let _ = (catalog, rates);
+# Ok(())
+# }
+```
+
+## Çekimler, komisyon tahmini ve idempotans
+
+Çekim oluşturmadan önce bir Payout anahtarıyla (`rk_test_...` veya `rk_live_...`) uygun ağları, alt limitleri, komisyonları ve `warm`/`cold` hedef tahminini kontrol edin:
+
+```rust,no_run
+# use paymos::{
+#     CreateWithdrawalRequest, Error, EstimateWithdrawalRequest, PaymosClient,
+#     WithdrawalListParams, WithdrawalStatus,
+# };
+# async fn example(paymos: PaymosClient) -> Result<(), paymos::Error> {
+let options = paymos.withdrawals().options().await?;
+let estimate = paymos
+    .withdrawals()
+    .estimate(&EstimateWithdrawalRequest {
+        currency: "USDT".to_owned(),
+        network: "TRC20".to_owned(),
+        destination_address: Some("TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7".to_owned()),
+        amount: Some("50.00".to_owned()),
+    })
+    .await?;
+println!("{} ({}) blockers={:?}", estimate.fee, estimate.destination_state, estimate.blockers);
+
+match paymos
+    .withdrawals()
+    .create(&CreateWithdrawalRequest {
+        destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7".to_owned(),
+        network: "TRC20".to_owned(),
+        currency: "USDT".to_owned(),
+        amount: "50.00".to_owned(),
+        external_order_id: "payout_2026_05_01_001".to_owned(),
+        max_fee: Some("2.00".to_owned()), // isteğe bağlı komisyon tavanı
+    })
+    .await
+{
+    Ok(withdrawal) => println!("{}", withdrawal.withdrawal_id),
+    Err(Error::Api(err)) if err.code.as_deref() == Some("withdrawal_fee_exceeded") => {
+        eprintln!("{:?} > {:?}", err.actual_fee, err.max_fee);
+    }
+    Err(Error::Api(err)) if err.code.as_deref() == Some("withdrawal_idempotency_conflict") => {
+        eprintln!("{:?}: {:?}", err.existing_withdrawal_id, err.conflicting_fields);
+    }
+    Err(err) => return Err(err),
+}
+
+// Çekim ağa yayınlandıktan sonra liste öğelerinde tx_hash ve explorer_url yer alır
+let page = paymos
+    .withdrawals()
+    .list(&WithdrawalListParams {
+        status: Some(vec![WithdrawalStatus::Completed]),
+        limit: Some(20),
+        ..WithdrawalListParams::default()
+    })
+    .await?;
+for item in &page.items {
+    println!("{} {:?} {:?}", item.withdrawal_id, item.tx_hash, item.explorer_url);
+}
+# let _ = options;
+# Ok(())
+# }
+```
+
+`max_fee` tanımlandığında canlı ağ komisyonu tavanı aşarsa işlem `409 withdrawal_fee_exceeded` (`err.actual_fee`, `err.max_fee`) ile reddedilir. `withdrawals().create()` tekrarda parametreleri sıkı biçimde doğrular: aynı `external_order_id` ve birebir aynı parametrelerle tekrar çağrı HTTP `200` ile `Idempotent-Replayed: true` döndürür; farklı parametrelerde `Error::Api` (`409 withdrawal_idempotency_conflict`, `err.existing_withdrawal_id` ve `err.conflicting_fields`) döner.
+
 ## Fatura iadeleri
 
 ```rust,no_run

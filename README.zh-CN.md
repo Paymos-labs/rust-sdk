@@ -152,6 +152,94 @@ while let Some(invoice) = pager.next().await? {
 
 分页器会在达到配置的页数上限时停止，并拒绝任何重复返回的游标。
 
+## 目录查询、汇率与项目支付方式
+
+```rust,no_run
+# use paymos::{PaymosClient, RatesParams};
+# async fn example(paymos: PaymosClient) -> Result<(), paymos::Error> {
+// 公开资产与网络目录 — GET /v1/catalog（不发送 API 密钥或 HMAC 请求头）
+let catalog = paymos.catalog().get().await?;
+
+// 实时汇率 — GET /v1/rates（支持 pk_ 或 rk_ 密钥）
+let rates = paymos
+    .rates()
+    .get(&RatesParams {
+        currency: Some(vec!["USDT".to_owned(), "USDC".to_owned()]),
+        fiat: Some(vec!["USD".to_owned(), "EUR".to_owned()]),
+    })
+    .await?;
+
+// 项目支付方式与 payment_window_seconds — GET /v1/projects/{project_id}/payment-methods（需要 pk_ 密钥）
+let methods = paymos.projects().payment_methods("prj_xxxxxxxxxxxx").await?;
+println!("{}s, {} methods", methods.payment_window_seconds, methods.items.len());
+# let _ = (catalog, rates);
+# Ok(())
+# }
+```
+
+## 提现、费用预估与幂等校验
+
+发起提现前，使用出款密钥（`rk_test_...` 或 `rk_live_...`）查询可用网络、最低限额、手续费以及目标地址的 `warm`/`cold` 预估：
+
+```rust,no_run
+# use paymos::{
+#     CreateWithdrawalRequest, Error, EstimateWithdrawalRequest, PaymosClient,
+#     WithdrawalListParams, WithdrawalStatus,
+# };
+# async fn example(paymos: PaymosClient) -> Result<(), paymos::Error> {
+let options = paymos.withdrawals().options().await?;
+let estimate = paymos
+    .withdrawals()
+    .estimate(&EstimateWithdrawalRequest {
+        currency: "USDT".to_owned(),
+        network: "TRC20".to_owned(),
+        destination_address: Some("TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7".to_owned()),
+        amount: Some("50.00".to_owned()),
+    })
+    .await?;
+println!("{} ({}) blockers={:?}", estimate.fee, estimate.destination_state, estimate.blockers);
+
+match paymos
+    .withdrawals()
+    .create(&CreateWithdrawalRequest {
+        destination_address: "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7".to_owned(),
+        network: "TRC20".to_owned(),
+        currency: "USDT".to_owned(),
+        amount: "50.00".to_owned(),
+        external_order_id: "payout_2026_05_01_001".to_owned(),
+        max_fee: Some("2.00".to_owned()), // 可选手续费上限
+    })
+    .await
+{
+    Ok(withdrawal) => println!("{}", withdrawal.withdrawal_id),
+    Err(Error::Api(err)) if err.code.as_deref() == Some("withdrawal_fee_exceeded") => {
+        eprintln!("{:?} > {:?}", err.actual_fee, err.max_fee);
+    }
+    Err(Error::Api(err)) if err.code.as_deref() == Some("withdrawal_idempotency_conflict") => {
+        eprintln!("{:?}: {:?}", err.existing_withdrawal_id, err.conflicting_fields);
+    }
+    Err(err) => return Err(err),
+}
+
+// 广播上链后，提现列表条目包含可选的 tx_hash 与 explorer_url
+let page = paymos
+    .withdrawals()
+    .list(&WithdrawalListParams {
+        status: Some(vec![WithdrawalStatus::Completed]),
+        limit: Some(20),
+        ..WithdrawalListParams::default()
+    })
+    .await?;
+for item in &page.items {
+    println!("{} {:?} {:?}", item.withdrawal_id, item.tx_hash, item.explorer_url);
+}
+# let _ = options;
+# Ok(())
+# }
+```
+
+传入 `max_fee` 可在实时手续费超过上限时直接拒绝出款（`409 withdrawal_fee_exceeded`，附带 `err.actual_fee` 与 `err.max_fee`）。`withdrawals().create()` 在重放时严格校验参数：相同 `external_order_id` 且参数完全一致返回 HTTP `200` 与 `Idempotent-Replayed: true`，参数不一致则返回 `Error::Api`（`409 withdrawal_idempotency_conflict`），可通过 `err.existing_withdrawal_id` 和 `err.conflicting_fields` 查看冲突详情。
+
 ## 账单退款
 
 ```rust,no_run

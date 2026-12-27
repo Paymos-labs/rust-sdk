@@ -307,6 +307,9 @@ pub struct CreateWithdrawalRequest {
     pub amount: String,
     /// Merchant idempotency identifier.
     pub external_order_id: String,
+    /// Optional maximum acceptable withdrawal fee as a decimal string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_fee: Option<String>,
 }
 
 /// Filters accepted by the withdrawal list endpoint.
@@ -377,9 +380,11 @@ pub struct Withdrawal {
     pub network: String,
     /// Destination blockchain address.
     pub destination_address: String,
-    /// Broadcast transaction hash.
+    /// Broadcast transaction hash, when available on get or list responses.
+    #[serde(default)]
     pub tx_hash: Option<String>,
-    /// Public explorer URL.
+    /// Public explorer URL, when available on get or list responses.
+    #[serde(default)]
     pub explorer_url: Option<String>,
     /// Creation timestamp in Unix seconds.
     pub created_at: i64,
@@ -901,6 +906,261 @@ pub struct Balance {
 pub struct ServerTime {
     /// Current server time in Unix seconds.
     pub server_time: i64,
+}
+
+/// Public asset and network catalog returned by `GET /v1/catalog`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Catalog {
+    /// Minimum invoice amount in USD as a decimal string.
+    pub min_invoice_usd: String,
+    /// Maximum invoice amount in USD as a decimal string.
+    pub max_invoice_usd: String,
+    /// Supported fiat currency codes.
+    pub fiat_currencies: Vec<String>,
+    /// Supported crypto asset and network pairs.
+    pub items: Vec<CatalogItem>,
+}
+
+/// One crypto asset and network entry in [`Catalog`].
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CatalogItem {
+    /// Crypto asset symbol, such as `USDT`.
+    pub currency: String,
+    /// Forward-compatible network code, such as `TRC20`.
+    pub network: String,
+    /// Numeric blockchain identifier.
+    pub chain_id: i64,
+    /// On-chain token decimal precision.
+    pub token_decimals: u8,
+    /// Maximum decimal places accepted for withdrawals of this asset.
+    pub withdrawal_amount_precision: u8,
+    /// Token contract address, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_address: Option<String>,
+    /// Forward-compatible deposit availability status (`available`, `paused`, `unsupported`).
+    pub deposit_status: String,
+    /// Forward-compatible withdrawal availability status (`available`, `paused`, `unsupported`).
+    pub withdrawal_status: String,
+    /// Minimum deposit as a decimal string, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_deposit: Option<String>,
+    /// Minimum withdrawal as a decimal string, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_withdrawal: Option<String>,
+}
+
+/// Optional repeatable filters for `GET /v1/rates`.
+#[derive(Clone, Debug, Default)]
+pub struct RatesParams {
+    /// Repeatable crypto asset symbols to query.
+    pub currency: Option<Vec<String>>,
+    /// Repeatable fiat currency codes to query (defaults to `USD` server-side when omitted).
+    pub fiat: Option<Vec<String>>,
+}
+
+impl RatesParams {
+    pub(crate) fn query_pairs(&self) -> Result<Vec<(String, String)>, crate::Error> {
+        let mut values = Vec::new();
+        if let Some(currencies) = &self.currency {
+            if currencies.is_empty() {
+                return Err(crate::Error::InvalidArgument(
+                    "rates currency filter cannot be empty".to_owned(),
+                ));
+            }
+            values.extend(
+                currencies
+                    .iter()
+                    .map(|currency| ("currency".to_owned(), currency.clone())),
+            );
+        }
+        if let Some(fiats) = &self.fiat {
+            if fiats.is_empty() {
+                return Err(crate::Error::InvalidArgument(
+                    "rates fiat filter cannot be empty".to_owned(),
+                ));
+            }
+            values.extend(fiats.iter().map(|fiat| ("fiat".to_owned(), fiat.clone())));
+        }
+        Ok(values)
+    }
+}
+
+/// Exchange rates returned by `GET /v1/rates`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Rates {
+    /// Quoted exchange rates.
+    pub items: Vec<RateItem>,
+}
+
+/// One crypto-to-fiat exchange rate entry in [`Rates`].
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RateItem {
+    /// Crypto asset symbol.
+    pub currency: String,
+    /// Fiat currency code.
+    pub fiat: String,
+    /// Dot-decimal exchange rate.
+    pub rate: String,
+    /// Quote validity timestamp in Unix seconds.
+    pub as_of: i64,
+}
+
+/// Payment methods and checkout configuration returned by
+/// `GET /v1/projects/{project_id}/payment-methods`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ProjectPaymentMethods {
+    /// Project identifier.
+    pub project_id: String,
+    /// Whether these settings apply to the sandbox environment.
+    pub is_test: bool,
+    /// Minimum invoice amount in USD as a decimal string.
+    pub min_invoice_usd: String,
+    /// Maximum invoice amount in USD as a decimal string.
+    pub max_invoice_usd: String,
+    /// Maximum single deposit in USD as a decimal string, when configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_deposit_usd: Option<String>,
+    /// Whole-number customer-paid fee percentage (`0..=100`).
+    pub customer_fee_percent: u8,
+    /// Effective payment window duration in seconds.
+    pub payment_window_seconds: i32,
+    /// Enabled fiat currency codes.
+    pub fiat_currencies: Vec<String>,
+    /// Configured crypto payment methods for this project.
+    pub items: Vec<ProjectPaymentMethodItem>,
+}
+
+/// One payment method entry in [`ProjectPaymentMethods`].
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ProjectPaymentMethodItem {
+    /// Crypto asset symbol.
+    pub currency: String,
+    /// Forward-compatible network code.
+    pub network: String,
+    /// Numeric blockchain identifier.
+    pub chain_id: i64,
+    /// On-chain token decimal precision.
+    pub token_decimals: u8,
+    /// Token contract address, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_address: Option<String>,
+    /// Forward-compatible availability status (`available`, `paused`).
+    pub status: String,
+    /// Minimum deposit as a decimal string, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_deposit: Option<String>,
+}
+
+/// Effective withdrawal options and account limits returned by `GET /v1/withdrawals/options`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WithdrawalOptions {
+    /// Whether these options apply to the sandbox environment.
+    pub is_test: bool,
+    /// Available and paused withdrawal pairs.
+    pub items: Vec<WithdrawalOptionItem>,
+    /// Active withdrawal limits and whitelist policy.
+    pub limits: WithdrawalLimits,
+}
+
+/// One withdrawal currency and network option in [`WithdrawalOptions`].
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WithdrawalOptionItem {
+    /// Crypto asset symbol.
+    pub currency: String,
+    /// Forward-compatible network code.
+    pub network: String,
+    /// Numeric blockchain identifier.
+    pub chain_id: i64,
+    /// On-chain token decimal precision.
+    pub token_decimals: u8,
+    /// Maximum decimal places accepted for withdrawals of this asset.
+    pub withdrawal_amount_precision: u8,
+    /// Forward-compatible availability status (`available`, `paused`).
+    pub status: String,
+    /// Minimum withdrawal amount as a decimal string, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_amount: Option<String>,
+    /// Standard withdrawal fee as a decimal string, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fee: Option<String>,
+    /// Cold-destination withdrawal fee as a decimal string, when higher than `fee`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cold_destination_fee: Option<String>,
+}
+
+/// Merchant withdrawal limits returned in [`WithdrawalOptions`].
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WithdrawalLimits {
+    /// Maximum single withdrawal in USD as a decimal string, when configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_amount_usd: Option<String>,
+    /// Maximum concurrent active withdrawals, when bounded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_active: Option<i32>,
+    /// Remaining concurrent withdrawal slots, when bounded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_slots: Option<i32>,
+    /// Whether destination addresses must be whitelisted.
+    pub whitelist_required: bool,
+}
+
+/// Input for statelessly estimating a withdrawal via `POST /v1/withdrawals/estimate`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct EstimateWithdrawalRequest {
+    /// Crypto asset symbol, such as `USDT`.
+    pub currency: String,
+    /// Network code, such as `TRC20`.
+    pub network: String,
+    /// Optional destination address to evaluate warm vs. cold fees and whitelist eligibility.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_address: Option<String>,
+    /// Optional withdrawal principal amount as a decimal string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<String>,
+}
+
+/// Stateless withdrawal estimate returned by `POST /v1/withdrawals/estimate`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WithdrawalEstimate {
+    /// Crypto asset symbol.
+    pub currency: String,
+    /// Forward-compatible network code.
+    pub network: String,
+    /// On-chain token decimal precision.
+    pub token_decimals: u8,
+    /// Maximum decimal places accepted for withdrawals of this asset.
+    pub withdrawal_amount_precision: u8,
+    /// Minimum withdrawal amount as a decimal string.
+    pub min_amount: String,
+    /// Estimated withdrawal fee as a decimal string.
+    pub fee: String,
+    /// Cold-destination fee as a decimal string, when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cold_destination_fee: Option<String>,
+    /// Forward-compatible destination state (`warm`, `cold`, `unknown`).
+    pub destination_state: String,
+    /// Whether the estimate used conservative blind cold pricing.
+    pub priced_blind: bool,
+    /// Whether the quote is binding (always `false` for stateless estimates).
+    pub binding: bool,
+    /// Estimation timestamp in Unix seconds.
+    pub estimated_at: i64,
+    /// Requested principal amount as a decimal string, when provided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<String>,
+    /// Net amount delivered to the recipient as a decimal string, when `amount` was provided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient_amount: Option<String>,
+    /// Total balance debit (`amount + fee`) as a decimal string, when `amount` was provided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_debit: Option<String>,
+    /// Caller's available balance in this currency as a decimal string.
+    pub available_balance: String,
+    /// Whether `available_balance` covers `total_debit`, when `amount` was provided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sufficient_balance: Option<bool>,
+    /// Forward-compatible list of blocker error codes preventing creation.
+    pub blockers: Vec<String>,
 }
 
 /// Invoice sandbox simulation stage.

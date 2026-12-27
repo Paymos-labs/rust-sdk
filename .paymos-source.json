@@ -1,6 +1,6 @@
 {
   "source_repository": "Paymos-labs/paymos",
   "source_path": "plugins/rust-sdk",
-  "source_commit": "9b50387ae9d2257a91dea26b12d2ad589d7c01c6",
-  "version": "2.0.2"
+  "source_commit": "07d28a61c56f0d35ac6ec0814d9504d211814e9c",
+  "version": "2.1.0"
 }
