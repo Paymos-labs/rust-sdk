@@ -890,13 +890,15 @@ pub struct System<'a> {
 }
 
 impl System<'_> {
-    /// Gets server time for diagnosing clock drift.
+    /// Gets server time anonymously without HMAC authentication headers for diagnosing clock drift.
     ///
     /// # Errors
     ///
     /// Returns [`Error`] when the API call or response decoding fails.
     pub async fn time(&self) -> Result<ServerTime, Error> {
-        self.client.request_empty(Method::GET, "/v1/time", "").await
+        self.client
+            .request_anonymous_empty(Method::GET, "/v1/time", "")
+            .await
     }
 }
 
@@ -1217,9 +1219,15 @@ fn validate_base_url(value: &str) -> Result<String, Error> {
 }
 
 fn required_id(value: &str) -> Result<String, Error> {
-    if value.trim().is_empty() {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
         return Err(Error::InvalidArgument(
             "resource identifier must be non-empty".to_owned(),
+        ));
+    }
+    if matches!(trimmed, "." | "..") {
+        return Err(Error::InvalidArgument(
+            "resource identifier must not be a dot path segment".to_owned(),
         ));
     }
     Ok(encode_component(value))
@@ -1284,6 +1292,11 @@ mod tests {
     #[test]
     fn maps_error_categories() {
         assert_eq!(ApiErrorKind::from_status(429), ApiErrorKind::RateLimit);
+        assert_eq!(ApiErrorKind::from_status(500), ApiErrorKind::Server);
+        assert_eq!(ApiErrorKind::from_status(502), ApiErrorKind::Server);
         assert_eq!(ApiErrorKind::from_status(503), ApiErrorKind::Unavailable);
+        assert_eq!(ApiErrorKind::from_status(504), ApiErrorKind::Server);
+        assert_eq!(ApiErrorKind::from_status(599), ApiErrorKind::Server);
+        assert_eq!(ApiErrorKind::from_status(418), ApiErrorKind::Unknown);
     }
 }

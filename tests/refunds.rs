@@ -829,3 +829,41 @@ async fn validates_empty_ids_and_statuses_and_encodes_path_segments() {
         &Value::Null,
     );
 }
+
+#[tokio::test]
+async fn rejects_dot_segment_ids_before_http() {
+    let server = TestServer::start(vec![]).await;
+    let client = client(&server);
+    for bad_id in [".", "..", " . ", " .. ", "\t..\n"] {
+        assert!(matches!(
+            client.refunds().get(bad_id).await,
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            client.refunds().simulate(bad_id, "completed").await,
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            client.invoices().get(bad_id).await,
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            client.withdrawals().get(bad_id).await,
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            client.payment_channels().get(bad_id).await,
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            client.payment_channel_deposits().get(bad_id).await,
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            client.projects().payment_methods(bad_id).await,
+            Err(Error::InvalidArgument(_))
+        ));
+    }
+    let requests = server.raw_requests().await;
+    assert_eq!(requests, Vec::<String>::new());
+}

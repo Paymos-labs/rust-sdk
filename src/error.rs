@@ -55,8 +55,8 @@ impl ApiErrorKind {
             409 => Self::Conflict,
             410 => Self::Gone,
             429 => Self::RateLimit,
-            500 => Self::Server,
             503 => Self::Unavailable,
+            500..=599 => Self::Server,
             _ => Self::Unknown,
         }
     }

@@ -4,6 +4,11 @@ All notable changes to the official Paymos Rust SDK are documented here.
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-30
+
+- fix(plugins,release): unblock WISECP autorelease, restore php-sdk PHP 7.4 compat, and fix MCP/Rust/PrestaShop/Magento2 CI
+- fix(plugins,sdks): harden webhook env parity, retry storms, SSRF, redirects & release scripts (Waves 3-10)
+
 ## [2.1.0] - 2026-12-27
 
 - fix(rust-sdk): add backticks around ProblemDetails in test doc comment for clippy::doc_markdown

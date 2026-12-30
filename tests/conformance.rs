@@ -709,7 +709,11 @@ async fn an_empty_feed_page_still_yields_a_cursor_to_resume_from() {
         .await
         .unwrap();
 
-    assert!(page.items.is_empty());
+    assert!(
+        matches!(page.items.as_slice(), []),
+        "expected empty items, got {:?}",
+        page.items
+    );
     assert_eq!(page.next_cursor, "cur_2");
     assert!(page.blocked.is_none());
 }
@@ -924,6 +928,35 @@ async fn sdk_version_and_user_agent_match_major_release() {
         header_value(&requests[0], "user-agent"),
         Some(format!("{prefix}rust/{SDK_VERSION}").as_str())
     );
+    // C8-07: GET /v1/time must be sent anonymously without HMAC headers.
+    assert_eq!(header_value(&requests[0], "authorization"), None);
+    assert_eq!(header_value(&requests[0], "x-request-timestamp"), None);
+}
+
+#[tokio::test]
+async fn classifies_5xx_statuses_as_server_except_503_unavailable() {
+    for (status, expected_kind) in [
+        (500_u16, ApiErrorKind::Server),
+        (502_u16, ApiErrorKind::Server),
+        (503_u16, ApiErrorKind::Unavailable),
+        (504_u16, ApiErrorKind::Server),
+    ] {
+        let server = TestServer::start(vec![Response {
+            status,
+            headers: Vec::new(),
+            body: Cow::Borrowed("upstream failure"),
+        }])
+        .await;
+        let client = test_client(&server.base_url);
+        let err = client.system().time().await.unwrap_err();
+        match err {
+            Error::Api(api) => {
+                assert_eq!(api.status, status);
+                assert_eq!(api.kind, expected_kind);
+            }
+            other => panic!("expected Error::Api for {status}, got {other:?}"),
+        }
+    }
 }
 
 #[tokio::test]

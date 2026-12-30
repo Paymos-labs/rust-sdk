@@ -448,7 +448,7 @@ async fn withdrawal_estimate_serializes_optional_fields_and_blockers() {
     assert_eq!(full.estimated_at, 1_766_700_000);
     assert_eq!(full.total_debit.as_deref(), Some("11.7"));
     assert_eq!(full.sufficient_balance, Some(true));
-    assert!(full.blockers.is_empty());
+    assert_eq!(full.blockers, Vec::<String>::new());
 
     let minimal = client
         .withdrawals()
